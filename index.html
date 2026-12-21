@@ -175,7 +175,7 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
     </div>
 
     <section class="panel">
-      <div class="panel-head"><h2>Weekly results</h2><span class="muted">Paste one week or the whole season from the league's Schedule page, once the week's games are final</span></div>
+      <div class="panel-head"><h2>Weekly results</h2><span class="muted">Paste one week or the whole season from the league's Schedule page, once the week's games are final. Playoff rounds work too.</span></div>
       <textarea id="res-paste" placeholder="NFL Week 13&#10;AWAY TEAM&#10;…"></textarea>
       <div class="row"><button id="res-go" type="button">Read results</button></div>
       <div class="status" id="res-status" role="status"></div>
@@ -215,6 +215,9 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
             <option value="4-0">4 teams</option>
             <option value="8-0">8 teams</option>
           </select>
+        </label>
+        <label for="set-bracket">Playoff bracket
+          <select id="set-bracket"><option value="fixed">Fixed (1 plays the 4/5 winner)</option><option value="reseed">Reseeded each round</option></select>
         </label>
         <label for="set-recent">Weight recent weeks
           <select id="set-recent"><option value="0">No (all weeks equal)</option><option value="0.85">Some</option><option value="0.7">A lot</option></select>
@@ -310,7 +313,28 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
     }
     const bump=(t,p)=>bumpTab[t][p]||0;
     const sc = (i,p) => adj[i]+bump(i,p)+wsd*gauss();
-    const play = (a,b,p)=> sc(a,p)>sc(b,p)?[a,b]:[b,a];
+    // playoff results: a stored score is final unless the matchup lists starters still to play (aLeft/bLeft)
+    const starters = Number(S.starters)||9, res = new Map();
+    for(const w of Object.values(state.weeks)){
+      if(!w || !isNum(w.period) || w.period<=reg) continue;
+      for(const m of (w.matchups||[])){
+        const a=idx[norm(m.a)], b=idx[norm(m.b)];
+        if(a===undefined||b===undefined||!isNum(m.as)||!isNum(m.bs)) continue;
+        const al=isNum(m.aLeft)?m.aLeft:0, bl=isNum(m.bLeft)?m.bLeft:0;
+        res.set(w.period+"|"+a+"|"+b,[m.as,al,m.bs,bl]); res.set(w.period+"|"+b+"|"+a,[m.bs,bl,m.as,al]);
+      }
+    }
+    const rest = (t,left,p) => left>0 ? (adj[t]+bump(t,p))*left/starters + wsd*Math.sqrt(left/starters)*gauss() : 0;
+    const curRound = (()=>{ for(let p=reg+1;p<=20;p++){ const g=[...res.entries()].filter(([k])=>k.startsWith(p+"|")); if(!g.length||g.some(([,v])=>v[1]>0||v[3]>0)) return p } return 21 })();
+    R.rw=z();
+    const play = (a,b,p)=>{
+      const r=res.get(p+"|"+a+"|"+b);
+      const sa = r ? r[0]+rest(a,r[1],p) : sc(a,p), sb = r ? r[2]+rest(b,r[3],p) : sc(b,p);
+      const out = sa>sb?[a,b]:[b,a]; if(p===curRound) R.rw[out[0]]++; return out;
+    };
+    const fixed = S.bracket!=="reseed";
+    let size=2; while(size<pTeams) size*=2;
+    let order=[1,2]; while(order.length<size){ const s=order.length*2; order=order.flatMap(x=>[x,s+1-x]) }
     for(let s=0;s<N;s++){
       const W=baseW.slice(), P=baseP.slice(), mw=new Array(n).fill(0);
       for(const wk of remaining){ for(const [a,b] of wk.games){
@@ -323,6 +347,22 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
       let mp=0; for(let i=1;i<n;i++) if(P[i]>P[mp]) mp=i; R.mp[mp]++;
       const seeds=rank.slice(0,pTeams), pos={}; seeds.forEach((t,i)=>pos[t]=i);
       seeds.forEach(t=>R.po[t]++); seeds.slice(0,byes).forEach(t=>R.bye[t]++);
+      if(fixed){
+        // fixed bracket: 1 plays the 4/5 winner and 2 plays the 3/6 winner; no reseeding
+        let slots=order.map(sd=>sd<=pTeams?seeds[sd-1]:-1), semi=null, per=reg+1;
+        while(slots.length>1){
+          if(slots.length===2 && slots[0]>=0 && slots[1]>=0){
+            const [c,r]=play(slots[0],slots[1],per); R.ch[c]++; R.fin[c]++; R.fin[r]++;
+            if(semi) R.third[play(semi[0],semi[1],per)[0]]++;
+            break;
+          }
+          const next=[], losers=[];
+          for(let i=0;i<slots.length;i+=2){ const a=slots[i], b=slots[i+1];
+            if(a<0||b<0) next.push(a<0?b:a); else { const [w,l]=play(a,b,per); next.push(w); losers.push(l) } }
+          semi = next.length===2 && losers.length===2 ? losers : null; slots=next; per++;
+        }
+        continue;
+      }
       let waiting=seeds.slice(0,byes), playing=seeds.slice(byes), semi=null, per=reg+1;
       while(true){
         if(!waiting.length && playing.length===2){
@@ -338,7 +378,7 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
         waiting=[]; playing=next; per++;
       }
     }
-    return {bump,teams,rec,adj,means,wsd,k,lm,N,R,me,dists,remaining,lastPlayed,pTeams,byes,reg,decay};
+    return {bump,teams,rec,adj,means,wsd,k,lm,N,R,me,dists,remaining,lastPlayed,pTeams,byes,reg,decay,curRound,fixed,starters};
   }
 
   function render(){
@@ -387,7 +427,26 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
         const side=(t,p)=>`<div class="side ${p>=.5?"fav":""}"><span class="nm">${esc(teams[t])}</span><span>${pct(p)}%</span></div>`;
         return `<div class="game ${a===state.sel||b===state.sel?"mine":""}">${side(a,pa)}<div class="bar" aria-hidden="true"><span style="width:${(pa*100).toFixed(1)}%"></span></div>${side(b,1-pa)}<div class="muted" style="font-size:12px">Expected margin ${fmt1(Math.abs(ma-mb))} for ${esc(teams[pa>=.5?a:b])}</div></div>`;
       }).join("");
-    } else { $("#next-title").textContent="Next week"; $("#next").innerHTML=`<div class="empty">Regular season complete.</div>`; }
+    } else {
+      // playoffs: show the current round's bracket games, with any stored scores
+      const p=r.curRound, w=Object.values(state.weeks).find(w=>w&&w.period===p);
+      const idx=Object.fromEntries(r.teams.map((t,i)=>[norm(t),i]));
+      const games=((w&&w.matchups)||[]).map(m=>({m,a:idx[norm(m.a)],b:idx[norm(m.b)]})).filter(g=>g.a!==undefined&&g.b!==undefined&&R.rw[g.a]+R.rw[g.b]>=N*0.999);
+      const rnd=p-r.reg;
+      $("#next-title").textContent = p>r.reg+3 ? "Playoffs complete" : `Playoff round ${rnd} (period ${p})`;
+      if(games.length){
+        const left=(n)=>n>0?`${n} starter${n===1?"":"s"} left`:"done";
+        $("#next").innerHTML=games.map(({m,a,b})=>{
+          const pa=R.rw[a]/N, live=(m.aLeft>0||m.bLeft>0), has=isNum(m.as)&&isNum(m.bs);
+          const side=(t,p,s,l)=>`<div class="side ${p>=.5?"fav":""}"><span class="nm">${esc(teams[t])}${has?` <b>${fmt1(s)}</b>`:""}</span><span>${pct(p)}%</span></div>`;
+          const note = !has ? "Not played yet" : live ? `In progress: ${esc(teams[a])} ${left(m.aLeft||0)}, ${esc(teams[b])} ${left(m.bLeft||0)}` : "Final";
+          return `<div class="game ${a===state.sel||b===state.sel?"mine":""}">${side(a,pa,m.as)}<div class="bar" aria-hidden="true"><span style="width:${(pa*100).toFixed(1)}%"></span></div>${side(b,1-pa,m.bs)}<div class="muted" style="font-size:12px">${note}</div></div>`;
+        }).join("");
+      } else if(p<=r.reg+3){
+        const alive=[...Array(n).keys()].filter(t=>R.rw[t]>0).sort((x,y)=>R.rw[y]-R.rw[x]);
+        $("#next").innerHTML = alive.length ? `<div class="muted" style="font-size:13px">Matchups not posted yet. Chance to win this round:</div>`+alive.map(t=>`<div class="game ${t===state.sel?"mine":""}"><div class="side"><span class="nm">${esc(teams[t])}</span><span>${pct(R.rw[t]/N)}%</span></div></div>`).join("") : `<div class="empty">Regular season complete.</div>`;
+      } else $("#next").innerHTML=`<div class="empty">Season complete.</div>`;
+    }
 
     {
       const me2=state.sel, dist=r.dists[me2];
@@ -400,6 +459,7 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
       <li>Each team's true strength is its points per game, pulled toward the league average (${fmt1(r.lm)}) to correct for luck. With this season's spread, the pull equals adding ${fmt1(r.k)} average games to each team's record.</li>
       <li>Weekly swing measured from the scores: about ±${fmt1(r.wsd)} points (one standard deviation).${r.decay?" Recent weeks are weighted more heavily.":""}</li>
       <li>Remaining games use the real schedule. Standings tiebreaker is total points, as in the league rules.</li>
+      <li>Playoffs use a ${r.fixed?"fixed bracket (the 1 seed plays the 4/5 winner, the 2 seed plays the 3/6 winner)":"reseeded bracket (the top seed left plays the lowest seed left)"}. Final playoff scores are used as played. For a game in progress, each team keeps its current score plus its projection for the starters still to play.</li>
       <li>Injuries count only through the adjustments listed above; bye weeks and roster moves are not modeled. Odds move by a few tenths of a percent between runs.</li>`;
   }
 
@@ -480,7 +540,7 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
     const opts=(S.teams||[]).map(t=>`<option value="${esc(t)}">${esc(dn(t))}</option>`).join("");
     $("#adj-team").innerHTML=opts; $("#set-team").innerHTML=opts;
     $("#set-team").value=S.myTeam||""; $("#set-name").value=S.leagueName||"";
-    $("#set-format").value=S.playoffFormat||"6-2"; $("#set-recent").value=String(S.recentWeight||0);
+    $("#set-format").value=S.playoffFormat||"6-2"; $("#set-recent").value=String(S.recentWeight||0); $("#set-bracket").value=S.bracket==="reseed"?"reseed":"fixed";
     const A=S.adjustments||[];
     $("#adj-edit").innerHTML = A.length
       ? `<thead><tr><th>Team</th><th>Pts/wk</th><th>Periods</th><th class="l">Why</th><th></th></tr></thead><tbody>`+A.map((x,i)=>`<tr><td>${esc(dn(x.team))}</td><td>${x.pts>0?"+":""}${esc(x.pts)}</td><td>${x.from===x.to?esc(x.from):esc(x.from)+"–"+esc(x.to)}</td><td class="l" style="white-space:normal;min-width:220px">${esc(x.note||"")}</td><td><button class="ghost" type="button" data-del="${i}">Remove</button></td></tr>`).join("")+"</tbody>"
@@ -493,7 +553,7 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
     const weeks={}; let cur=null;
     for(const raw of text.split(/\r?\n/)){
       const l=raw.trim(); if(!l) continue;
-      const m=l.match(/^(?:NFL\s+)?Week\s+(\d+)$/i);
+      const m=l.match(/^(?:NFL\s+)?Week\s+(\d+)$/i) || l.match(/^Playoff Round\s+\d+\s*\(\s*NFL\s+Week\s+(\d+)\s*\)$/i);
       if(m){cur=Number(m[1]); weeks[cur]={teams:[],nums:[]}; continue}
       if(cur===null) continue;
       if(names.has(norm(l))){weeks[cur].teams.push(names.get(norm(l)));continue}
@@ -508,7 +568,9 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
     if(!wks.length){stat("#res-status","No weeks found. Paste from the Schedule page, including the “NFL Week N” headings.","err");return}
     const rows=[], problems=[], touched=new Set();
     for(const wk of wks){
-      const d=parsed[wk], id="p"+pad2(wk), w=state.weeks[id];
+      const d=parsed[wk], id="p"+pad2(wk), reg=state.settings.regWeeks||14, po=wk>reg;
+      let w=state.weeks[id];
+      if(!w && po && wk<=reg+3) w={period:wk,dates:"",matchups:[]};
       if(!w){problems.push(`Week ${wk} isn't in this season's schedule.`);continue}
       if(!d.nums.length) continue;
       if(d.teams.length%2||d.nums.length!==d.teams.length){problems.push(`Week ${wk}: found ${d.nums.length} scores for ${d.teams.length} teams, so it was skipped.`);continue}
@@ -517,9 +579,11 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
         const a=d.teams[2*k], b=d.teams[2*k+1], as=d.nums[2*k], bs=d.nums[2*k+1];
         let m=nw.matchups.find(m=>m.a===a&&m.b===b), flip=false;
         if(!m){m=nw.matchups.find(m=>m.a===b&&m.b===a);flip=true}
+        if(!m && po){m={a,as:null,b,bs:null};nw.matchups.push(m);flip=false}
         if(!m){problems.push(`Week ${wk}: ${a} vs ${b} isn't on the schedule.`);continue}
         const [x,y]=flip?[bs,as]:[as,bs];
-        if(m.as!==x||m.bs!==y){m.as=x;m.bs=y;changed++;rows.push({wk,a:m.a,as:x,b:m.b,bs:y})}
+        // pasted playoff scores are treated as final
+        if(m.as!==x||m.bs!==y||m.aLeft||m.bLeft){m.as=x;m.bs=y;delete m.aLeft;delete m.bLeft;changed++;rows.push({wk,a:m.a,as:x,b:m.b,bs:y})}
       }
       if(changed){state.weeks[id]=nw;touched.add(wk)}
     }
@@ -603,7 +667,7 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
   $("#set-apply").addEventListener("click",()=>{
     const S=state.settings;
     S.leagueName=$("#set-name").value.trim()||S.leagueName; S.myTeam=$("#set-team").value;
-    S.playoffFormat=$("#set-format").value; S.recentWeight=Number($("#set-recent").value);
+    S.playoffFormat=$("#set-format").value; S.recentWeight=Number($("#set-recent").value); S.bracket=$("#set-bracket").value;
     stat("#set-status","Settings applied. Odds updated.","ok"); markDirty(); refreshAll();
   });
   $("#dl").addEventListener("click",()=>{

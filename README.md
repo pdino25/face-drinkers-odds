@@ -17,6 +17,7 @@ Playoff and title odds for **The Face Drinkers League**, a 12-team half-PPR fant
 2. Weekly score swing (standard deviation) is measured from the season's scores.
 3. The remaining schedule (through week 14) and the playoffs (weeks 15–17) are simulated 25,000 times in the browser, with any injury adjustments added for the weeks they cover.
 4. Standings use wins, then total points as the tiebreaker.
+5. The playoffs use a fixed bracket (1 plays the 4/5 winner, 2 plays the 3/6 winner). Final playoff scores are used as played; a game in progress keeps its current score plus a projection for the starters still to play (`aLeft`/`bLeft` in `data.js`).
 
 Everything runs client-side in plain JavaScript; there is no build step and no server.
 
