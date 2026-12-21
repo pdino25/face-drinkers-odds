@@ -8,6 +8,7 @@ Playoff and title odds for **The Face Drinkers League**, a 12-team half-PPR fant
 
 - **Odds:** title, finals, playoff, bye, best-record and most-points chances for every team, plus projected records and seeds.
 - **Next week:** win probabilities for each upcoming matchup.
+- **Bracket:** the playoff bracket with seeds, scores, win chances and each team's chance to reach every round.
 - **Rosters:** every team's lineup, with injury tags from the league site.
 - **Update:** paste new results or rosters, add injury adjustments, then download a new `data.js` to commit.
 

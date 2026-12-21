@@ -96,7 +96,30 @@ button.ghost{background:transparent;color:var(--accent);border:1px solid var(--a
 .status.err{color:var(--bad)} .status.ok{color:var(--good)}
 .dirty{border:1px solid var(--warn);background:var(--mine-soft);border-radius:10px;padding:12px 14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
 ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
-@media (max-width:760px){.two{grid-template-columns:1fr}}
+.tabs{overflow-x:auto;scrollbar-width:none}
+.tabs a{flex:0 0 auto}
+.bracket{display:grid;grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));gap:16px}
+.bcol{display:flex;flex-direction:column;gap:12px;min-width:0}
+.bcol h3{font-family:var(--display);font-size:17px;text-transform:uppercase;margin:0;letter-spacing:.02em}
+.bcol h3 span{font-family:var(--body);font-size:11px;font-weight:500;letter-spacing:0;text-transform:none;color:var(--muted);margin-left:6px}
+.bgames{display:flex;flex-direction:column;justify-content:space-around;gap:12px;flex:1}
+.bm{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.bm.mine{border-color:var(--mine)}
+.bt{display:flex;align-items:baseline;gap:8px;padding:7px 10px;font-variant-numeric:tabular-nums}
+.bt+.bt{border-top:1px solid var(--line)}
+.bt .sd{color:var(--muted);font-size:12px;min-width:14px}
+.bt .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bt .sc{font-weight:600}
+.bt .pc{color:var(--muted);font-size:12px;min-width:44px;text-align:right}
+.bt.win .nm{font-weight:600}
+.bt.out{color:var(--muted)}
+.bt.mine{background:var(--mine-soft)}
+.bt .alt{display:block;font-size:11px;color:var(--muted);white-space:normal}
+.bt .tbd{color:var(--muted)}
+.bnote{padding:4px 10px 6px;font-size:11px;color:var(--muted);border-top:1px solid var(--line)}
+.champ{border:2px solid var(--accent);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:4px}
+@media (max-width:760px){.two{grid-template-columns:1fr}.bracket{grid-template-columns:1fr}.bcol h3{margin-top:4px}}
+@media (max-width:420px){.tabs a{font-size:18px;padding:6px 9px 8px}}
 </style>
 </head>
 <body>
@@ -115,6 +138,7 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
 
   <nav class="tabs" aria-label="Views">
     <a href="#odds" id="tab-odds" aria-current="page">Odds</a>
+    <a href="#bracket" id="tab-bracket">Bracket</a>
     <a href="#rosters" id="tab-rosters">Rosters</a>
     <a href="#update" id="tab-update">Update</a>
   </nav>
@@ -153,6 +177,17 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
         <li>Each team's true strength is its points per game, pulled toward the league average to correct for luck.</li>
         <li>Remaining games use the real schedule. Standings tiebreaker is total points, as in the league rules.</li>
       </ul>
+    </section>
+  </div>
+
+  <div class="view" id="view-bracket" hidden>
+    <section class="panel">
+      <div class="panel-head"><h2>Playoff bracket</h2><span class="muted" id="br-meta"></span></div>
+      <div class="scroll"><div class="bracket" id="bracket"><div class="empty">The bracket loads here.</div></div></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>Path to the title</h2><span class="muted">Chance to reach each round</span></div>
+      <div class="scroll"><table id="br-odds"><tbody></tbody></table></div>
     </section>
   </div>
 
@@ -332,7 +367,7 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
       const sa = r ? r[0]+rest(a,r[1],p) : sc(a,p), sb = r ? r[2]+rest(b,r[3],p) : sc(b,p);
       const out = sa>sb?[a,b]:[b,a]; if(p===curRound) R.rw[out[0]]++; return out;
     };
-    const fixed = S.bracket!=="reseed";
+    const fixed = S.bracket!=="reseed", occ = [];
     let size=2; while(size<pTeams) size*=2;
     let order=[1,2]; while(order.length<size){ const s=order.length*2; order=order.flatMap(x=>[x,s+1-x]) }
     for(let s=0;s<N;s++){
@@ -349,17 +384,16 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
       seeds.forEach(t=>R.po[t]++); seeds.slice(0,byes).forEach(t=>R.bye[t]++);
       if(fixed){
         // fixed bracket: 1 plays the 4/5 winner and 2 plays the 3/6 winner; no reseeding
-        let slots=order.map(sd=>sd<=pTeams?seeds[sd-1]:-1), semi=null, per=reg+1;
+        let slots=order.map(sd=>sd<=pTeams?seeds[sd-1]:-1), semi=null, per=reg+1, L=0;
+        // occ[level][slot][team]: how often each team fills each bracket slot (level 0 = seeds, last = champion)
+        const mark=()=>{ if(!occ[L]) occ[L]=slots.map(()=>new Array(n).fill(0)); slots.forEach((t,i)=>{ if(t>=0) occ[L][i][t]++ }) };
+        mark();
         while(slots.length>1){
-          if(slots.length===2 && slots[0]>=0 && slots[1]>=0){
-            const [c,r]=play(slots[0],slots[1],per); R.ch[c]++; R.fin[c]++; R.fin[r]++;
-            if(semi) R.third[play(semi[0],semi[1],per)[0]]++;
-            break;
-          }
           const next=[], losers=[];
           for(let i=0;i<slots.length;i+=2){ const a=slots[i], b=slots[i+1];
             if(a<0||b<0) next.push(a<0?b:a); else { const [w,l]=play(a,b,per); next.push(w); losers.push(l) } }
-          semi = next.length===2 && losers.length===2 ? losers : null; slots=next; per++;
+          if(slots.length===2){ R.ch[next[0]]++; R.fin[slots[0]]++; R.fin[slots[1]]++; if(semi) R.third[play(semi[0],semi[1],per)[0]]++ }
+          semi = next.length===2 && losers.length===2 ? losers : null; slots=next; per++; L++; mark();
         }
         continue;
       }
@@ -378,7 +412,7 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
         waiting=[]; playing=next; per++;
       }
     }
-    return {bump,teams,rec,adj,means,wsd,k,lm,N,R,me,dists,remaining,lastPlayed,pTeams,byes,reg,decay,curRound,fixed,starters};
+    return {bump,teams,rec,adj,means,wsd,k,lm,N,R,me,dists,remaining,lastPlayed,pTeams,byes,reg,decay,curRound,fixed,starters,occ,order,res};
   }
 
   function render(){
@@ -409,6 +443,7 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
     }
     state.sel=sel;
     $("#tiles").innerHTML=tiles.join("");
+    renderBracket();
 
     let h=`<thead><tr><th>Team</th><th>Now</th><th>PF</th><th>Adj pts/g</th><th>Last 3</th><th>Proj W</th><th>Avg seed</th><th>Playoffs %</th>${r.byes?"<th>Bye %</th>":""}<th>Reg champ %</th><th>Most pts %</th><th>Final %</th><th>Title %</th></tr></thead><tbody>`;
     order.forEach((t,i)=>{
@@ -463,6 +498,49 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
       <li>Injuries count only through the adjustments listed above; bye weeks and roster moves are not modeled. Odds move by a few tenths of a percent between runs.</li>`;
   }
 
+  function renderBracket(){
+    const r=state.result; if(!r||r.empty) return;
+    const box=$("#bracket");
+    if(!r.fixed||!r.occ.length){ box.innerHTML=`<div class="empty">The bracket view needs the fixed bracket setting (Update tab, League settings).</div>`; $("#br-odds").innerHTML=""; $("#br-meta").textContent=""; return }
+    const {occ,N,R,reg}=r, names=r.teams.map(dn), levels=occ.length, sel=state.sel;
+    const seedsFinal=!r.remaining.length;
+    const seedOf=t=>seedsFinal?Math.round(R.seed[t]/N):null;
+    const colName=L=>L===levels-1?"Champion":L===levels-2?"Final":L===levels-3?"Semifinals":`Round ${L+1}`;
+    $("#br-meta").textContent=seedsFinal?`Seeds are final · ${r.pTeams} teams, top ${r.byes} get a bye`:"Seeds aren't final yet, so each slot shows who is most likely to fill it";
+    const who=(L,s)=>occ[L][s].map((c,t)=>[t,c]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]);
+    const sure=(L,s)=>{const w=who(L,s); return w.length&&w[0][1]>=N*0.999?w[0][0]:-1};
+    const cols=[];
+    for(let L=0;L<levels-1;L++){
+      const p=reg+1+L, games=[];
+      for(let i=0;i<occ[L].length/2;i++){
+        const s0=2*i, s1=2*i+1, w0=who(L,s0), w1=who(L,s1);
+        if(!w0.length||!w1.length){ // bye
+          const t=(w0.length?w0:w1)[0][0];
+          games.push(`<div class="bm ${t===sel?"mine":""}"><div class="bt win ${t===sel?"mine":""}"><span class="sd">${seedOf(t)??""}</span><span class="nm">${esc(names[t])}</span><span class="pc">Bye</span></div></div>`);
+          continue;
+        }
+        const a=sure(L,s0), b=sure(L,s1), rs=a>=0&&b>=0?r.res.get(p+"|"+a+"|"+b):null;
+        const done=rs&&!rs[1]&&!rs[3], live=rs&&!done;
+        const row=(s,t,score,other)=>{
+          if(t<0){ const w=who(L,s).slice(0,3); return `<div class="bt"><span class="sd"></span><span class="nm"><span class="tbd">To be decided</span><span class="alt">${w.map(([u,c])=>`${esc(names[u])} ${pct(c/N)}%`).join(" · ")}</span></span></div>` }
+          const pw=occ[L+1][i][t]/N, won=done&&score>other, lost=done&&score<other;
+          return `<div class="bt ${won?"win":""} ${lost?"out":""} ${t===sel?"mine":""} ${!rs&&pw>=.5?"win":""}"><span class="sd">${seedOf(t)??""}</span><span class="nm">${esc(names[t])}</span>${rs?`<span class="sc">${fmt1(score)}</span>`:""}<span class="pc">${done?(won?"Won":"Lost"):pct(pw)+"%"}</span></div>`;
+        };
+        const note= done?"Final" : live?`In progress · ${[[a,rs[1]],[b,rs[3]]].filter(x=>x[1]>0).map(([t,l])=>`${esc(names[t])}: ${l} starter${l===1?"":"s"} left`).join(", ")}` : (a>=0&&b>=0?"Win chance":"");
+        games.push(`<div class="bm ${a===sel||b===sel?"mine":""}">${row(s0,a,rs?rs[0]:0,rs?rs[2]:0)}${row(s1,b,rs?rs[2]:0,rs?rs[0]:0)}${note?`<div class="bnote">${note}</div>`:""}</div>`);
+      }
+      cols.push(`<div class="bcol"><h3>${colName(L)}<span>Week ${p}</span></h3><div class="bgames">${games.join("")}</div></div>`);
+    }
+    const ch=who(levels-1,0).slice(0,4);
+    cols.push(`<div class="bcol"><h3>Champion</h3><div class="bgames"><div class="champ">${ch.map(([t,c],k)=>`<div class="side ${k===0?"fav":""}"><span class="nm">${esc(names[t])}</span><span>${pct(c/N)}%</span></div>`).join("")}</div></div></div>`);
+    box.style.setProperty("--cols",cols.length); box.innerHTML=cols.join("");
+    const inPO=[...Array(names.length).keys()].filter(t=>occ[0].some(s=>s[t]>0)).sort((x,y)=>R.seed[x]-R.seed[y]);
+    const reach=(L,t)=>occ[L].reduce((a,s)=>a+s[t],0)/N;
+    let h=`<thead><tr><th>Team</th>${occ.slice(1).map((_,k)=>`<th>${k+1===levels-1?"Title":colName(k+1)}</th>`).join("")}</tr></thead><tbody>`;
+    for(const t of inPO) h+=`<tr class="${t===sel?"mine":""}"><td class="team"><span class="seed">${seedOf(t)??""}</span>${esc(names[t])}</td>${occ.slice(1).map((_,k)=>`<td class="${k+1===levels-1?"big":""}">${pct(reach(k+1,t))}</td>`).join("")}</tr>`;
+    $("#br-odds").innerHTML=h+"</tbody>";
+  }
+
   function renderAdjustments(){
     const S=state.settings; if(!S) return;
     if(S.leagueName){ $("#lg-name").textContent=`${S.leagueName} · ${(S.teams||[]).length} teams`; $("#lg-title").textContent=`${S.leagueName} Title Odds`; document.title=`${S.leagueName} Title Odds` }
@@ -514,8 +592,8 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
   $("#team-chips").addEventListener("click",e=>{const b=e.target.closest("[data-team]"); if(!b) return; state.rteam=b.dataset.team; renderRosters()});
 
   function route(){
-    const v=["#rosters","#update"].includes(location.hash)?location.hash.slice(1):"odds";
-    for(const k of ["odds","rosters","update"]){ $("#view-"+k).hidden=v!==k; $("#tab-"+k).removeAttribute("aria-current") }
+    const v=["#bracket","#rosters","#update"].includes(location.hash)?location.hash.slice(1):"odds";
+    for(const k of ["odds","bracket","rosters","update"]){ $("#view-"+k).hidden=v!==k; $("#tab-"+k).removeAttribute("aria-current") }
     $("#tab-"+v).setAttribute("aria-current","page");
   }
   window.addEventListener("hashchange",route); route();
