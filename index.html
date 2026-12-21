@@ -240,7 +240,7 @@ ol.steps{margin:0;padding-left:20px;color:var(--muted);font-size:13px}
   <footer id="foot"></footer>
 </div>
 
-<script src="data.js"></script>
+<script>document.write('<script src="data.js?v='+Date.now()+'"><\/script>')</script>
 <script>
 (function(){
   const $ = s => document.querySelector(s);
